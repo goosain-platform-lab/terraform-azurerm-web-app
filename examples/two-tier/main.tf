@@ -1,7 +1,7 @@
 # A two-tier app: a front end and an API on one Linux plan, a vault for the
-# API's secrets, Application Insights, an identity that only the app
-# repository's main branch can deploy as, and that repository's GitHub
-# Environment.
+# API's secrets, Application Insights, and an identity only the approved
+# deployment pipeline can use, from the app repository's Environment on main.
+# The platform creates that Environment; this sets its deploy variables.
 locals {
   region = lookup({
     southafricanorth = "zan"
@@ -66,6 +66,5 @@ module "github_environment" {
 
   repository            = var.app_repository
   environment           = module.web_app.deploy_environment
-  deployment_branches   = ["main"]
   environment_variables = module.web_app.deployment_variables
 }

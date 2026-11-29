@@ -95,6 +95,7 @@ resource "azurerm_linux_web_app" "api" {
   virtual_network_subnet_id                      = var.app_subnet_id
   ftp_publish_basic_authentication_enabled       = false
   webdeploy_publish_basic_authentication_enabled = false
+  public_network_access_enabled                  = var.api_private_endpoint == null
   tags                                           = var.tags
 
   app_settings = merge(

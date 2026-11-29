@@ -167,17 +167,95 @@ run "rejects_a_setting_that_is_both_plain_and_secret" {
   expect_failures = [var.api_key_vault_secrets]
 }
 
-run "deploy_identity_trusts_one_repository_environment" {
+run "deploy_identity_trusts_only_the_approved_pipeline" {
   command = plan
 
   assert {
     condition = (
       azurerm_federated_identity_credential.github.issuer == "https://token.actions.githubusercontent.com" &&
-      azurerm_federated_identity_credential.github.subject == "repo:example-org/notes-app:environment:lab" &&
+      azurerm_federated_identity_credential.github.subject == "repo:example-org/notes-app:environment:lab:job_workflow_ref:example-org/platform-workflows/.github/workflows/deploy-azure-web-app.yml@refs/heads/main" &&
       azurerm_federated_identity_credential.github.name == "github-lab"
     )
-    error_message = "The deploy identity must trust only the app repository's lab Environment."
+    error_message = "The deploy identity must trust only the approved pipeline on main, from the app repository's Environment."
   }
+}
+
+run "the_deploy_environment_and_workflow_can_be_named" {
+  command = plan
+
+  variables {
+    deploy = {
+      github_repository = "example-org/notes-app"
+      environment       = "prod"
+      approved_workflow = "platform-workflows/.github/workflows/deploy-azure-web-app-v2.yml"
+    }
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.github.subject == "repo:example-org/notes-app:environment:prod:job_workflow_ref:example-org/platform-workflows/.github/workflows/deploy-azure-web-app-v2.yml@refs/heads/main"
+    error_message = "The subject must follow the Environment and the approved workflow it is given."
+  }
+}
+
+run "rejects_an_approved_workflow_pinned_to_a_ref" {
+  command = plan
+
+  variables {
+    deploy = {
+      github_repository = "example-org/notes-app"
+      approved_workflow = "platform-workflows/.github/workflows/deploy-azure-web-app.yml@v1"
+    }
+  }
+
+  expect_failures = [var.deploy]
+}
+
+run "the_api_is_public_unless_given_a_private_endpoint" {
+  command = plan
+
+  assert {
+    condition     = azurerm_linux_web_app.api.public_network_access_enabled && length(azurerm_private_endpoint.api) == 0
+    error_message = "Without api_private_endpoint the API stays public, with no private endpoint."
+  }
+}
+
+run "a_private_endpoint_closes_the_backend" {
+  command = plan
+
+  variables {
+    api_private_endpoint = {
+      subnet_id           = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-notes/subnets/snet-pe"
+      private_dns_zone_id = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-net/providers/Microsoft.Network/privateDnsZones/privatelink.azurewebsites.net"
+    }
+  }
+
+  assert {
+    condition = (
+      !azurerm_linux_web_app.api.public_network_access_enabled &&
+      azurerm_private_endpoint.api[0].name == "pep-notes-api-lab-zan" &&
+      join(",", azurerm_private_endpoint.api[0].private_service_connection[0].subresource_names) == "sites" &&
+      length(azurerm_private_endpoint.api[0].private_dns_zone_group) == 1
+    )
+    error_message = "With api_private_endpoint the API must refuse public traffic and be reachable, deployments included, through its private endpoint only."
+  }
+
+  assert {
+    condition     = azurerm_linux_web_app.web.public_network_access_enabled
+    error_message = "The front end stays public: only the backend is closed."
+  }
+}
+
+run "rejects_a_dns_zone_that_is_not_privatelink_azurewebsites" {
+  command = plan
+
+  variables {
+    api_private_endpoint = {
+      subnet_id           = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-notes/subnets/snet-pe"
+      private_dns_zone_id = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-net/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net"
+    }
+  }
+
+  expect_failures = [var.api_private_endpoint]
 }
 
 run "deploy_identity_can_only_touch_its_own_sites" {

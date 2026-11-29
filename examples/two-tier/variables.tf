@@ -11,9 +11,14 @@ variable "workload" {
 }
 
 variable "environment" {
-  description = "Environment token used in resource names, and the GitHub Environment name."
+  description = "Environment token used in resource names, and the GitHub Environment the platform created for it: nonprod, training or prod."
   type        = string
-  default     = "lab"
+  default     = "nonprod"
+
+  validation {
+    condition     = contains(["nonprod", "training", "prod"], var.environment)
+    error_message = "environment must be one the platform creates: nonprod, training or prod."
+  }
 }
 
 variable "unique_suffix" {

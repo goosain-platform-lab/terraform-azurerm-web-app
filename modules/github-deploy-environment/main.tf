@@ -1,46 +1,30 @@
-# A GitHub Environment that only the allowed branches can deploy from.
-# Repository admins can't skip its rules, and with reviewers set, the person
-# who started the run can't approve their own deployment.
-data "github_team" "reviewer" {
-  for_each = toset(var.reviewer_teams)
-
-  slug = each.value
-}
-
-resource "github_repository_environment" "this" {
-  repository          = var.repository
-  environment         = var.environment
-  wait_timer          = var.wait_timer
-  can_admins_bypass   = false
-  prevent_self_review = true
-
-  dynamic "reviewers" {
-    for_each = length(var.reviewer_teams) > 0 ? [1] : []
-
-    content {
-      teams = [for team in data.github_team.reviewer : team.id]
-    }
-  }
-
-  deployment_branch_policy {
-    protected_branches     = false
-    custom_branch_policies = true
-  }
-}
-
-resource "github_repository_environment_deployment_policy" "branch" {
-  for_each = toset(var.deployment_branches)
-
-  repository     = var.repository
-  environment    = github_repository_environment.this.environment
-  branch_pattern = each.value
-}
-
+# The deploy identity's details, as variables on the app repository's GitHub
+# Environment. The platform creates the Environment itself, with its rules
+# (main only, no admin bypass, reviewers on prod), so this module never
+# changes who or what can deploy: it only says where to deploy to.
 resource "github_actions_environment_variable" "this" {
   for_each = var.environment_variables
 
   repository    = var.repository
-  environment   = github_repository_environment.this.environment
+  environment   = var.environment
   variable_name = each.key
   value         = each.value
+}
+
+# Earlier versions created the Environment and its branch policy here. The
+# platform owns them now: stop managing them without deleting them.
+removed {
+  from = github_repository_environment.this
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = github_repository_environment_deployment_policy.branch
+
+  lifecycle {
+    destroy = false
+  }
 }

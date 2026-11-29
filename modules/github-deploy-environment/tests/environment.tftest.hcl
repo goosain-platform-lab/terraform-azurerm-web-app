@@ -1,58 +1,29 @@
 # Unit tests against a mocked GitHub provider: no token, nothing created.
-mock_provider "github" {
-  mock_data "github_team" {
-    defaults = {
-      id = "42"
-    }
-  }
-}
+mock_provider "github" {}
 
 variables {
   repository  = "notes-app"
-  environment = "lab"
+  environment = "nonprod"
   environment_variables = {
     AZURE_CLIENT_ID = "00000000-0000-0000-0000-000000000000"
-    WEB_APP_NAME    = "app-notes-web-lab-zan"
+    WEB_APP_NAME    = "app-notes-web-nonprod-zan"
   }
 }
 
-run "only_main_can_deploy_and_admins_cannot_skip_it" {
+run "sets_the_variables_on_the_platforms_environment" {
   command = plan
 
   assert {
     condition = (
-      github_repository_environment.this.deployment_branch_policy[0].custom_branch_policies &&
-      !github_repository_environment.this.deployment_branch_policy[0].protected_branches &&
-      toset(keys(github_repository_environment_deployment_policy.branch)) == toset(["main"]) &&
-      !github_repository_environment.this.can_admins_bypass
+      toset(keys(github_actions_environment_variable.this)) == toset(["AZURE_CLIENT_ID", "WEB_APP_NAME"]) &&
+      alltrue([for variable in github_actions_environment_variable.this : variable.environment == "nonprod" && variable.repository == "notes-app"])
     )
-    error_message = "Only main may deploy, and repository admins must not bypass the Environment's rules."
+    error_message = "Every workflow variable must be set on the named Environment."
   }
 
   assert {
-    condition     = length(github_repository_environment.this.reviewers) == 0
-    error_message = "No reviewers unless reviewer_teams is set."
-  }
-
-  assert {
-    condition     = toset(keys(github_actions_environment_variable.this)) == toset(["AZURE_CLIENT_ID", "WEB_APP_NAME"])
-    error_message = "Every workflow variable must be created on the Environment."
-  }
-}
-
-run "reviewer_teams_must_approve" {
-  command = plan
-
-  variables {
-    reviewer_teams = ["platform-owners"]
-  }
-
-  assert {
-    condition = (
-      contains(github_repository_environment.this.reviewers[0].teams, 42) &&
-      github_repository_environment.this.prevent_self_review
-    )
-    error_message = "The named team must approve, and not the person who started the run."
+    condition     = output.variables == ["AZURE_CLIENT_ID", "WEB_APP_NAME"]
+    error_message = "The output must list the variables set."
   }
 }
 
@@ -66,12 +37,22 @@ run "rejects_github_prefixed_variables" {
   expect_failures = [var.environment_variables]
 }
 
-run "rejects_an_empty_branch_list" {
+run "rejects_anything_that_looks_like_a_credential" {
   command = plan
 
   variables {
-    deployment_branches = []
+    environment_variables = { AZURE_CLIENT_SECRET = "not-here" }
   }
 
-  expect_failures = [var.deployment_branches]
+  expect_failures = [var.environment_variables]
+}
+
+run "rejects_an_environment_name_the_platform_would_not_create" {
+  command = plan
+
+  variables {
+    environment = "Prod"
+  }
+
+  expect_failures = [var.environment]
 }

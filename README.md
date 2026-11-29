@@ -2,12 +2,13 @@
 
 [![ci](https://github.com/goosain-platform-lab/terraform-azurerm-web-app/actions/workflows/ci.yml/badge.svg)](https://github.com/goosain-platform-lab/terraform-azurerm-web-app/actions/workflows/ci.yml)
 
-Terraform module for a **two-tier Azure web app**: a front end and an API on one Linux App Service plan, with the API's secrets in Key Vault and a deploy identity that only the app repository's `main` branch can use. A submodule creates that repository's GitHub Environment. See [`examples/two-tier`](examples/two-tier).
+Terraform module for a **two-tier Azure web app**: a front end and an API on one Linux App Service plan, with the API's secrets in Key Vault, an optional private backend, and a deploy identity that only the org's approved deployment pipeline can use, from `main`. A submodule sets the deploy variables on the app repository's GitHub Environment. See [`examples/two-tier`](examples/two-tier).
 
 | | |
 |---|---|
 | **Code owners** | `@goosain-platform-lab/platform-owners`, in [`.github/CODEOWNERS`](.github/CODEOWNERS). A platform owner approves every change |
-| **CI** | `terraform fmt`, `validate` (root, `examples/*`, `modules/*`), tflint, `terraform test` (mocked providers) and Checkov: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| **CI** | `terraform fmt`, `validate` (root, `examples/*`, `modules/*`), tflint and `terraform test` (mocked providers): [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| **Security gate** | CodeQL, Trivy and dependency review: [`.github/workflows/security.yml`](.github/workflows/security.yml). A pull request that introduces a high or critical finding can't merge |
 
 ## What this demonstrates
 
@@ -20,7 +21,8 @@ Terraform module for a **two-tier Azure web app**: a front end and an API on one
 - **Least privilege per app:**
   - the deploy identity holds **Website Contributor on its two sites only**: no Key Vault, no SQL, no other site;
   - the API's identity reads only this app's vault (one vault per app and environment), and the front end has no identity at all.
-- **Only `main` deploys:** the deploy identity trusts one subject, `repo:<owner>/<repo>:environment:lab`, and the `lab` Environment accepts only `main`, with no admin bypass. Another branch, a tag or another repository gets no token Azure accepts.
+- **Only the approved pipeline deploys, from `main`:** the deploy identity trusts one OIDC subject, `repo:<owner>/<repo>:environment:<env>:job_workflow_ref:<owner>/platform-workflows/.github/workflows/deploy-azure-web-app.yml@refs/heads/main`. The platform's Environment accepts only `main`, with no admin bypass. Another branch, a tag, another repository, another workflow (even one in the same repository), a laptop or another CI system gets no token Azure accepts. The pipeline also refuses to deploy while `main` has an open high or critical code scanning alert.
+- **A private backend (optional):** with `api_private_endpoint`, the API's public network access is off and a private endpoint is the only way in, for callers and for deployments (the `sites` endpoint serves the SCM host too). Only the private deployment runners in the VNet can deploy to it.
 - **Settings that work in .NET:** nested keys use `__` (`BlobStorage__PathPrefix` is `BlobStorage:PathPrefix` to ASP.NET Core). Variable validation rejects the near-misses (`BlobStorage_PathPrefix`, `:` in a name) before they reach Azure.
 - **Tested without a cloud account:** `terraform test` against mocked providers checks the security defaults, names, settings, role scopes and validation rules on every pull request.
 
@@ -30,7 +32,7 @@ Terraform module for a **two-tier Azure web app**: a front end and an API on one
 
 ```mermaid
 flowchart LR
-  gh([App repo<br/>main branch]) -->|OIDC, Environment lab| deploy[id-notes-deploy-lab-zan]
+  gh([Approved pipeline<br/>platform-workflows, main]) -->|OIDC: repo, Environment, workflow| deploy[id-notes-deploy-lab-zan]
   deploy -->|Website Contributor| web
   deploy -->|Website Contributor| api
   subgraph plan[asp-notes-lab-zan]
@@ -47,12 +49,12 @@ flowchart LR
 
 | Identity | Used by | Permissions |
 |---|---|---|
-| `id-<workload>-deploy-*` | The app repository's deploy workflow, from the `lab` Environment (federated credential) | Website Contributor on the front end and the API |
+| `id-<workload>-deploy-*` | The approved deployment pipeline, called by the app repository from its Environment on `main` (federated credential) | Website Contributor on the front end and the API |
 | API (system-assigned) | The API at run time | Key Vault Secrets User on this app's vault; Monitoring Metrics Publisher on Application Insights; a database user you create (with `sql`); storage access you grant (with `api_blob_storage`) |
 | Front end | Nothing | None: it serves static files |
 | Your secrets officers | People | Key Vault Secrets Officer on this app's vault |
 
-Names follow `<type>-<workload>-<environment>-<region>`, with a role token where there are two of a kind. With workload `notes`: `asp-notes-lab-zan`, `app-notes-web-lab-zan`, `app-notes-api-lab-zan`, `kv-notes-lab-zan`, `appi-notes-lab-zan`, `id-notes-deploy-lab-zan`, and with `sql`, `sql-notes-lab-zan` and `sqldb-notes-lab-zan`.
+Names follow `<type>-<workload>-<environment>-<region>`, with a role token where there are two of a kind. With workload `notes`: `asp-notes-lab-zan`, `app-notes-web-lab-zan`, `app-notes-api-lab-zan`, `kv-notes-lab-zan`, `appi-notes-lab-zan`, `id-notes-deploy-lab-zan`, with `sql`, `sql-notes-lab-zan` and `sqldb-notes-lab-zan`, and with `api_private_endpoint`, `pep-notes-api-lab-zan`.
 
 ## Usage
 
@@ -84,37 +86,38 @@ module "github_environment" {
 }
 ```
 
-## The deploy workflow (in the app repository)
+## Deploying (from the app repository)
 
-The Environment gives the workflow `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `WEB_APP_NAME` and `API_APP_NAME` as variables. There are no deployment secrets.
+The app repository doesn't sign in to Azure itself: it calls the approved
+pipeline, [`platform-workflows`](https://github.com/goosain-platform-lab/platform-workflows),
+which checks the security gate, then deploys with OIDC from the Environment, on
+the private runners. The Environment's variables (`AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `WEB_APP_NAME`, `API_APP_NAME`)
+come from this module. There are no deployment secrets.
 
 ```yaml
 jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: lab            # only main can use it
+  build:
+    # ...builds the API and uploads it as the artifact "api"
+  nonprod:
+    needs: build
+    uses: goosain-platform-lab/platform-workflows/.github/workflows/deploy-azure-web-app.yml@main
     permissions:
-      id-token: write           # the OIDC token Azure exchanges
       contents: read
-    steps:
-      # Pin every action to a full commit SHA, as the org requires.
-      - uses: azure/login@<sha>
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: azure/webapps-deploy@<sha>
-        with:
-          app-name: ${{ vars.API_APP_NAME }}
-          package: api.zip
+      id-token: write         # the OIDC token Azure exchanges
+      security-events: read   # the security gate reads code scanning
+    with:
+      environment: nonprod    # created by the platform; accepts main only
+      artifact: api
 ```
 
-The org allows only listed third-party actions: add `azure/login@*` and `azure/webapps-deploy@*` to `actions_policy.patterns_allowed` in platform-iac-template before the first app deploys.
+Call it `@main`: the subject Azure trusts names `refs/heads/main`. A run from
+anything else is refused by Azure with `AADSTS700213`.
 
 ## Setup (if you deploy it)
 
 1. Set up HCP Terraform with OIDC as in the [AKS module's bootstrap script](https://github.com/goosain-platform-lab/terraform-azurerm-aks/blob/main/scripts/bootstrap-azure.ps1). Terraform needs Contributor and Role Based Access Control Administrator on the subscription. Constrain the second one with a condition to the roles this module assigns: Website Contributor, Key Vault Secrets User, Key Vault Secrets Officer, Monitoring Metrics Publisher.
-2. Give the GitHub provider a GitHub App installation with **Administration** and **Variables** (read and write) on the app repository only.
+2. Give the app repository its Environments in the platform (`environments` in `platform.auto.tfvars`). Give the GitHub provider a GitHub App installation with **Environments** (read and write) on the app repository only: it sets the deploy variables, never the Environment's rules.
 3. Create HCP workspace `notes-lab` with working directory `examples/two-tier` and `app_repository = "<repo>"`. Plan and apply.
 4. Add each secret named in `api_key_vault_secrets`, as a secrets officer, then restart the API so it resolves the references:
    ```powershell
@@ -129,6 +132,8 @@ The org allows only listed third-party actions: add `azure/login@*` and `azure/w
    ```
 6. With `api_blob_storage`: grant the API's identity (`api_app.principal_id`) its data access yourself. Azure checks RBAC before folder ACLs, so a container- or account-level data role overrides any folder ACL. For access to one folder only, use ACLs and no data role.
 
+With `api_private_endpoint` (a private endpoint subnet and the `privatelink.azurewebsites.net` zone), the API's public network access is off. Browsers then reach it through a gateway in the VNet, such as an Application Gateway, and deployments come only from the private deployment runners.
+
 Without `app_subnet_id`, App Service reaches Key Vault and SQL over their public endpoints: the vault accepts public traffic and SQL allows Azure services, and both rely on Entra ID alone. With a subnet (delegated to `Microsoft.Web/serverFarms`, with the `Microsoft.KeyVault` and `Microsoft.Sql` service endpoints), both sites route all traffic through it, the vault firewall denies everything but that subnet and `key_vault_allowed_ip_ranges`, and SQL lets in only that subnet.
 
 ## Cost
@@ -141,12 +146,12 @@ One B1 plan, Application Insights and a Basic SQL database (if enabled) run cont
 
 **Optional inputs:**
 - Naming: `environment` (default `lab`), `unique_suffix`, `tags`.
-- Hosting: `app_service_plan_sku` (default `B1`), `web_stack` (default Node 22 serving static files with pm2), `api_stack` (default .NET 10), `api_health_check_path`, `api_cors_allowed_origins`, `app_subnet_id`.
+- Hosting: `app_service_plan_sku` (default `B1`), `web_stack` (default Node 22 serving static files with pm2), `api_stack` (default .NET 10), `api_health_check_path`, `api_cors_allowed_origins`, `app_subnet_id`, `api_private_endpoint`.
 - Settings: `web_app_settings`, `api_app_settings`, `api_key_vault_secrets`, `api_blob_storage`.
 - Key Vault: `key_vault_secrets_officer_principal_ids`, `key_vault_allowed_ip_ranges`, `key_vault_purge_protection_enabled`.
 - Database: `sql` (`entra_admin_login`, `entra_admin_object_id`, `sku_name`, `max_size_gb`).
-- Deployment: `deploy.environment` (default: `environment`), `deploy.oidc_subject` (only if your org customised its OIDC subject template).
+- Deployment: `deploy.environment` (default: `environment`; one of the platform's `nonprod`, `training`, `prod`), `deploy.approved_workflow` (default `platform-workflows/.github/workflows/deploy-azure-web-app.yml`), `deploy.oidc_subject` (only if your org's OIDC subject template isn't `repo`, `context`, `job_workflow_ref`).
 
 **Outputs:** `web_app`, `api_app`, `key_vault`, `deploy_identity`, `deployment_variables`, `deploy_environment`, `sql`, `names`.
 
-**Submodule:** [`modules/github-deploy-environment`](modules/github-deploy-environment): the app repository's Environment, its allowed branches, optional reviewers and its variables.
+**Submodule:** [`modules/github-deploy-environment`](modules/github-deploy-environment): the deploy variables on the app repository's Environment. The platform creates the Environment and owns its rules.

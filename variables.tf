@@ -246,15 +246,38 @@ variable "sql" {
 # Deployment from GitHub Actions
 #------------------------------------------------------------------------------
 variable "deploy" {
-  description = "The app repository allowed to deploy: github_repository as owner/name, and the GitHub Environment it deploys from (default: var.environment). Set oidc_subject only if your org customised its OIDC subject template."
+  description = "Who may deploy: the app repository (github_repository, owner/name), the GitHub Environment it deploys from (default: var.environment), and the approved reusable workflow that must ask for the token (approved_workflow, in the same owner, used from main). The subject follows the org template repo, context, job_workflow_ref; set oidc_subject only if your org uses another."
   type = object({
     github_repository = string
     environment       = optional(string)
+    approved_workflow = optional(string, "platform-workflows/.github/workflows/deploy-azure-web-app.yml")
     oidc_subject      = optional(string)
   })
 
   validation {
     condition     = can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$", var.deploy.github_repository))
     error_message = "deploy.github_repository must be owner/name, e.g. my-org/notes-app."
+  }
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+/\\.github/workflows/[A-Za-z0-9._-]+\\.ya?ml$", var.deploy.approved_workflow))
+    error_message = "deploy.approved_workflow is <repository>/.github/workflows/<file>.yml in the app repository's owner, with no @ref: the deploy identity trusts it on main only."
+  }
+}
+
+#------------------------------------------------------------------------------
+# Private backend
+#------------------------------------------------------------------------------
+variable "api_private_endpoint" {
+  description = "Put the API behind a private endpoint and switch its public network access off: the backend is reachable only from the VNet (its SCM endpoint too, so only private runners can deploy to it). subnet_id is the private endpoint subnet; private_dns_zone_id is the privatelink.azurewebsites.net zone. Browsers then reach the API through a gateway in the VNet, such as an Application Gateway. Null keeps the API public, protected by Entra ID and CORS."
+  type = object({
+    subnet_id           = string
+    private_dns_zone_id = string
+  })
+  default = null
+
+  validation {
+    condition     = var.api_private_endpoint == null || can(regex("(?i)/providers/Microsoft\\.Network/privateDnsZones/privatelink\\.azurewebsites\\.net$", var.api_private_endpoint.private_dns_zone_id))
+    error_message = "api_private_endpoint.private_dns_zone_id must be the ID of a privatelink.azurewebsites.net private DNS zone, which serves both the site and its SCM (deployment) endpoint."
   }
 }
