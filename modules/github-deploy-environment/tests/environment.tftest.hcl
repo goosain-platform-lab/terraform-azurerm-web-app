@@ -22,7 +22,7 @@ run "sets_the_variables_on_the_platforms_environment" {
   }
 
   assert {
-    condition     = output.variables == ["AZURE_CLIENT_ID", "WEB_APP_NAME"]
+    condition     = join(",", output.variables) == "AZURE_CLIENT_ID,WEB_APP_NAME"
     error_message = "The output must list the variables set."
   }
 }
