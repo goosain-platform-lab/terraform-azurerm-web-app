@@ -19,9 +19,9 @@ output "deploy_identity" {
 }
 
 output "github_environment" {
-  description = "The app repository's Environment and the branches allowed to deploy from it."
+  description = "The app repository's Environment (created by the platform) and the deploy variables set on it."
   value = {
-    name     = module.github_environment.environment
-    branches = module.github_environment.deployment_branches
+    name      = module.github_environment.environment
+    variables = module.github_environment.variables
   }
 }

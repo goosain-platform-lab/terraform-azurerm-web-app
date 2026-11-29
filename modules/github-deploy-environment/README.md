@@ -1,13 +1,12 @@
 # github-deploy-environment
 
-Creates a GitHub Environment in an app repository that only the named branches can deploy from, with its non-secret workflow variables.
+Sets the deploy identity's details as variables on an app repository's GitHub Environment, for the approved deployment pipeline to read.
 
-- **Branches:** a custom branch policy, `main` by default. Other branches and tags can't start a job that uses the Environment, so they can't get an OIDC token for it either.
-- **No admin bypass:** repository admins follow the same rules.
-- **Reviewers (optional):** `reviewer_teams` must approve each deployment, and the person who started the run can't approve it.
-- **Variables:** for example the web-app module's `deployment_variables` (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `WEB_APP_NAME`, `API_APP_NAME`). None of them is a secret.
+- **The platform owns the Environment.** `platform-iac-template` creates `nonprod`, `training` and `prod` for each repository that deploys: `main` only, no admin bypass, a platform owner's approval for prod. This module never changes those rules, so the workload's Terraform can't widen who or what deploys.
+- **Variables, never secrets:** for example the web-app module's `deployment_variables` (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `WEB_APP_NAME`, `API_APP_NAME`). Without the approved pipeline's OIDC token they open nothing. Names that look like a credential are refused.
+- **Upgrading:** earlier versions created the Environment here. `removed` blocks stop managing it without deleting it; the platform then adopts it.
 
-The provider needs **Administration** and **Variables** (read and write) on the app repository.
+The provider needs **Environments** (read and write) on the app repository, for its variables.
 
 ```hcl
 module "github_environment" {

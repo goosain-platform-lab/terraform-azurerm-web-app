@@ -27,8 +27,8 @@ provider "azurerm" {
 
 # GitHub: a GitHub App installation, from GITHUB_APP_ID,
 # GITHUB_APP_INSTALLATION_ID and GITHUB_APP_PEM_FILE (or GITHUB_TOKEN locally).
-# It needs Administration (environments) and Variables: read and write on the
-# app repository only.
+# It needs Environments: read and write on the app repository only, for the
+# deploy variables. It can't change the Environment's rules: the platform owns them.
 provider "github" {
   owner = var.github_owner
 }
